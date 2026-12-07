@@ -80,6 +80,7 @@ services:
       - PARSES_UI_URL={{ backend_parses_base_url }}
       - PARSES_PROXY_BASE={{ backend_parses_proxy_base }}
       - PARSES_PROXY_TOKEN_TTL=86400
+      - PARSES_PROXY_TOKEN_REFRESH_SECONDS=43200
       - PARSES_TLS_CA_FILE=/certs/internal/ca.crt
     volumes:
       - /opt/anomalia/backend:/opt/anomalia/backend
