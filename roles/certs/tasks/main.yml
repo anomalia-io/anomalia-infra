@@ -5,7 +5,9 @@
 #
 # Salida:
 #   external/fullchain.pem + external/privkey.pem -> certificado público
-#   external/ca.crt                                 -> CA (solo self_signed)
+#   external/ca.crt                                 -> CA publicable para el QR móvil
+#                                                      (self_signed generada o
+#                                                       provided con certs_external_ca)
 #   internal/fullchain.pem + internal/privkey.pem -> TLS interno de Parses
 #   internal/ca.crt                                 -> ancla de confianza interna
 #
@@ -459,6 +461,18 @@
     mode: '0600'
   when: certs_mode == 'provided'
 
+- name: Copiar la CA externa provista para el QR móvil
+  ansible.builtin.copy:
+    src: "{{ certs_external_ca }}"
+    dest: "{{ certs_external_dir }}/ca.crt"
+    remote_src: "{{ certs_external_cert_remote_src | bool }}"
+    owner: "{{ nombre_usuario }}"
+    group: "{{ nombre_usuario }}"
+    mode: '0644'
+  when:
+    - certs_mode == 'provided'
+    - certs_external_ca | length > 0
+
 - name: Validar el certificado externo provisto
   ansible.builtin.shell: |
     set -euo pipefail
@@ -498,6 +512,32 @@
   when:
     - certs_mode == 'provided'
     - certs_external_validate.rc | default(1) != 0
+
+- name: Validar la CA externa provista
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ca={{ (certs_external_dir ~ '/ca.crt') | quote }}
+    [ -s "$ca" ] || { echo "ca_ausente"; exit 1; }
+    openssl x509 -in "$ca" -noout >/dev/null 2>&1 || { echo "ca_invalida"; exit 1; }
+    echo "ok"
+  args:
+    executable: /bin/bash
+  register: certs_external_ca_validate
+  changed_when: false
+  failed_when: false
+  when:
+    - certs_mode == 'provided'
+    - certs_external_ca | length > 0
+
+- name: Fallar si la CA externa provista no es válida
+  ansible.builtin.fail:
+    msg: >-
+      CA provista inválida: {{ certs_external_ca_validate.stdout | trim }}
+      {{ certs_external_ca_validate.stderr | trim }}
+  when:
+    - certs_mode == 'provided'
+    - certs_external_ca | length > 0
+    - certs_external_ca_validate.rc | default(1) != 0
 
 - name: Ajustar permisos del certificado externo provisto
   ansible.builtin.file:
@@ -576,6 +616,18 @@
   when:
     - certs_mode == 'self_signed'
     - certs_external_fullchain_final.stat.exists | default(false)
+
+- name: Comprobar la CA externa publicable
+  ansible.builtin.stat:
+    path: "{{ certs_external_dir }}/ca.crt"
+  register: certs_external_ca_stat
+  when: certs_mode in ['self_signed', 'provided']
+
+- name: Registrar la disponibilidad de la CA externa para el QR móvil
+  ansible.builtin.set_fact:
+    certs_external_ca_available: >-
+      {{ (certs_mode in ['self_signed', 'provided'] and
+          (certs_external_ca_stat.stat.exists | default(false))) | bool }}
 
 - name: Registrar rutas y disponibilidad de los certificados
   ansible.builtin.set_fact:

@@ -65,6 +65,7 @@ Opciones del wrapper:
 | `--tls-mode MODE` | `self_signed`, `provided` o `disabled` (default: `self_signed`). |
 | `--hostname NAME` | CN/SAN principal del certificado externo (default: IP del backend). |
 | `--cert PATH`, `--key PATH` | Material provisto; implica `--tls-mode provided`. |
+| `--ca PATH` | CA pública opcional del certificado provisto, para el QR móvil; requiere `--cert`/`--key`. |
 | `--tls-force` | Rota el material generado y permite cambiar el SAN. |
 | `--tls-only` | Ejecuta solo `deploy-tls.yml` (no toca volúmenes). |
 
@@ -76,13 +77,14 @@ Opciones del wrapper:
 ./scripts/deploy.sh --inventory /ruta/inventory.ini
 ./scripts/deploy.sh --tls-mode self_signed --hostname anomalia.mi-dominio.local --tls-force
 ./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem
+./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem --ca /ruta/ca.crt
 ./scripts/deploy.sh --tls-only
 ./scripts/deploy.sh --help
 ```
 
 `deploy.sh` **siempre inyecta `-e certs_mode=<modo>`**. Por eso las variables TLS del
-inventario (`certs_mode`, `certs_hostname`, `certs_external_cert`, `certs_external_key`)
-solo se aplican cuando se invoca el playbook directamente. Un deploy completo ejecuta
+inventario (`certs_mode`, `certs_hostname`, `certs_external_cert`, `certs_external_key`,
+`certs_external_ca`) solo se aplican cuando se invoca el playbook directamente. Un deploy completo ejecuta
 `docker compose down --remove-orphans` conservando `postgres_data` y `ollama_data`.
 Solo con `--reset-data` (o `-e anomalia_compose_destroy_volumes=true`) se usa `down -v`.
 
@@ -192,7 +194,7 @@ El material vive en `/opt/anomalia/certs` y `destroy-infra.yml` lo preserva:
 
 | Ruta | Contenido |
 |---|---|
-| `external/ca.crt` | CA privada que firma el leaf externo generado; hay que confiarla manualmente en clientes |
+| `external/ca.crt` | CA pública publicable para el QR móvil: generada en `self_signed` o provista con `certs_external_ca` en `provided`; se sirve en `http://<host>/ca.crt` |
 | `external/fullchain.pem` + `external/privkey.pem` | Certificado público (leaf + CA en el modo generado) |
 | `internal/fullchain.pem` + `internal/privkey.pem` | TLS interno de Parses |
 | `internal/ca.crt` | CA que valida Parses |
@@ -201,7 +203,30 @@ El modo generado **no** es un leaf autofirmado suelto: Ansible crea una CA local
 (`Anomalia Root CA`) y firma con ella el leaf cuyo CN es `certs_hostname` —por default
 `backend_ip`, o la IP detectada si no está definida— y cuyo SAN cubre esa IP, la IP
 detectada, `anomalia.local`, `localhost` y `127.0.0.1`. El deploy no instala esa CA en
-navegadores ni en el celular; cada cliente debe confiarla por su cuenta.
+navegadores; en el celular la app la importa desde el flujo de QR, y en navegadores hay
+que confiarla manualmente.
+
+#### Exposición HTTP de la CA para el QR móvil
+
+En modo `self_signed` o en `provided` con una CA provista, y cuando existe
+`/opt/anomalia/certs/external/ca.crt` (fact `certs_external_ca_available`), Nginx publica
+la CA en el mismo host:
+
+```text
+http://<host>/ca.crt
+```
+
+El `location = /ca.crt` de `:80` se resuelve antes que el redirect general; el resto de
+las rutas sigue redirigiendo a HTTPS con `301`. La respuesta se sirve como
+`application/x-x509-ca-cert` con `Content-Disposition: attachment;
+filename="anomalia-ca.crt"`. En `provided` sin CA, en `disabled`, o si falta la CA
+autofirmada, el endpoint no existe y `:80` mantiene su comportamiento habitual.
+
+La CA es material público: nunca se expone `ca.key` ni `privkey.pem`. El backend publica
+`GET /api/v1/settings/mobile-ca` con `available`, `ca_path=/ca.crt` y `ca_sha256`; con eso
+la consola genera el QR `anomalia://config?base_url=...&ca_url=http://<host>/ca.crt&ca_sha256=...`.
+La app descarga la CA por HTTP, verifica el hash y la importa. Al rotar el certificado con
+`--tls-force` cambia la CA (y su SHA-256), así que hay que regenerar el QR desde la consola.
 
 #### Modo generado (`self_signed`, default)
 
@@ -224,7 +249,12 @@ Cambiar el SAN o rotar la CA de un certificado ya generado requiere `--tls-force
 #### Modo provisto
 
 ```bash
+# Certificado de una CA pública: no hace falta --ca.
 ./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem
+
+# Certificado de una CA privada: publicar la CA para el QR móvil.
+./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem \
+  --ca /ruta/ca.crt
 ```
 
 También se puede fijar en el inventario **si se invoca el playbook directamente**:
@@ -234,14 +264,16 @@ certs_mode="provided"
 certs_hostname="anomalia.mi-dominio.com"
 certs_external_cert="/ruta/fullchain.pem"
 certs_external_key="/ruta/privkey.pem"
+certs_external_ca="/ruta/ca.crt"
 ```
 
 Recordatorio: `deploy.sh` sobrescribe `certs_mode` (y, cuando se pasan las opciones,
-también `certs_hostname`, `certs_external_cert` y `certs_external_key`) con `-e`, así
-que esas variables del inventario no rigen en el wrapper.
+también `certs_hostname`, `certs_external_cert`, `certs_external_key` y
+`certs_external_ca`) con `-e`, así que esas variables del inventario no rigen en el
+wrapper.
 
-O dejar los archivos en `.secrets/certs/fullchain.pem` y
-`.secrets/certs/privkey.pem`; `deploy.sh` los detecta y usa `provided`
+O dejar los archivos en `.secrets/certs/fullchain.pem`, `.secrets/certs/privkey.pem`
+y, si aplica, `.secrets/certs/ca.crt`; `deploy.sh` los detecta y usa `provided`
 automáticamente. `.secrets/` está ignorado por git y por gitleaks.
 
 Requisitos del material provisto:
@@ -249,6 +281,9 @@ Requisitos del material provisto:
 - `fullchain.pem` debe incluir el certificado del servidor y los intermedios.
 - `privkey.pem` debe ser la clave correspondiente, **sin passphrase** (Nginx no
   puede desbloquearla sin intervención).
+- `ca.crt` es opcional. Si el certificado es de una CA privada, debe ser la CA
+  emisora (root/intermedia) o el leaf si es autofirmado; nunca la clave privada.
+  Con un certificado de CA pública, omitilo.
 - El SAN ya cubre la IP detectada y `anomalia.local`; si usás otro dominio, pasalo
   con `--hostname <dominio>` o `certs_hostname` y regenerá con `--tls-force`.
 - Ansible valida clave/certificado, vencimiento y SAN antes de recargar Nginx.
@@ -295,8 +330,12 @@ ansible-playbook -i inventory.ini deploy-infra.yml \
   -e certs_mode=provided \
   -e certs_hostname=anomalia.mi-dominio.com \
   -e certs_external_cert=/ruta/fullchain.pem \
-  -e certs_external_key=/ruta/privkey.pem
+  -e certs_external_key=/ruta/privkey.pem \
+  -e certs_external_ca=/ruta/ca.crt
 
 ansible-playbook -i inventory.ini deploy-tls.yml -e certs_mode=provided \
-  -e certs_external_cert=/ruta/fullchain.pem -e certs_external_key=/ruta/privkey.pem
+  -e certs_external_cert=/ruta/fullchain.pem -e certs_external_key=/ruta/privkey.pem \
+  -e certs_external_ca=/ruta/ca.crt
 ```
+
+Omití `certs_external_ca` si el certificado provisto es de una CA pública.

@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gateway TLS con Nginx: TLS externo autofirmado o provisto y TLS interno
   separado para Parses.
 - `scripts/deploy.sh --tls-only` y `deploy-tls.yml` para renovar certificados
-  sin `down -v`; flags `--tls-mode`, `--hostname`, `--cert`, `--key`,
+  sin `down -v`; flags `--tls-mode`, `--hostname`, `--cert`, `--key`, `--ca`,
   `--tls-force`.
+- `certs_external_ca`: en modo `provided` permite publicar la CA pública en
+  `external/ca.crt` para el QR móvil; `.secrets/certs/ca.crt` se detecta
+  automáticamente.
 - Protección contra sobreescritura: un `external/fullchain.pem` sin el marcador
   `.managed-by-ansible` se conserva como certificado provisto aunque el modo sea
   `self_signed`; `--tls-force` lo reemplaza.

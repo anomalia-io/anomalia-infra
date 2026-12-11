@@ -9,7 +9,21 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80 default_server;
     server_name _;
-    return 301 https://$host$request_uri;
+
+{% if certs_external_ca_available | default(false) | bool %}
+    # CA pública del certificado externo (autofirmada generada o provista).
+    # La usa la app móvil para confiar en el gateway tras verificar el
+    # SHA-256 del QR. Nunca se publica la clave privada.
+    location = /ca.crt {
+        alias /certs/external/ca.crt;
+        default_type application/x-x509-ca-cert;
+        add_header Content-Disposition 'attachment; filename="anomalia-ca.crt"';
+    }
+{% endif %}
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {
