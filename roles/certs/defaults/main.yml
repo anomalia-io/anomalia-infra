@@ -4,7 +4,8 @@
 
 # Modo del certificado externo que sirve Nginx:
 #   self_signed -> Ansible genera CA + leaf (default, comportamiento histórico)
-#   provided    -> el operador provee fullchain.pem + privkey.pem
+#   provided    -> el operador provee fullchain.pem + privkey.pem y, si aplica,
+#                  la CA pública para el QR móvil
 #   disabled    -> Nginx publica solo HTTP; el TLS interno sigue existiendo
 certs_mode: "self_signed"
 
@@ -27,11 +28,15 @@ certs_extra_dns:
 # Direcciones IP cubiertas por el SAN externo (acceso directo por IP).
 certs_ips: "{{ ['127.0.0.1', ansible_default_ipv4.address | default('127.0.0.1'), backend_ip | default(ansible_default_ipv4.address | default('127.0.0.1'))] | unique | list }}"
 
-# Certificado y clave provistos por el operador (solo certs_mode=provided).
+# Certificado, clave y CA provistos por el operador (solo certs_mode=provided).
 # Las rutas son locales al controlador salvo que certs_external_cert_remote_src
-# sea true, en cuyo caso se leen en el host destino.
+# sea true, en cuyo caso el certificado, la clave y la CA se leen en el host destino.
 certs_external_cert: ""
 certs_external_key: ""
+# CA pública opcional para que el QR móvil confíe en un certificado provisto
+# por una CA privada. Debe ser la CA emisora (root/intermedia) o el leaf si es
+# autofirmado; nunca la clave privada. Si queda vacía no se publica /ca.crt.
+certs_external_ca: ""
 certs_external_cert_remote_src: false
 
 # Certificado interno que valida Parses contra el proxy de datasources

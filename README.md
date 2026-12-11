@@ -59,6 +59,7 @@ Opciones TLS habituales:
 ```bash
 ./scripts/deploy.sh --tls-mode self_signed --hostname anomalia.mi-dominio.com --tls-force
 ./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem
+./scripts/deploy.sh --cert /ruta/fullchain.pem --key /ruta/privkey.pem --ca /ruta/ca.crt
 ./scripts/deploy.sh --tls-only                  # solo renueva certificados
 ```
 
@@ -69,12 +70,17 @@ El certificado autofirmado usa por defecto la IP del host backend como CN/SAN, m
 | Servicio | Puerto | URL |
 |---|---|---|
 | Gateway HTTP | 80 | `http://<IP-del-backend>` (redirige a HTTPS si TLS activo) |
+| CA externa | 80 | `http://<IP-del-backend>/ca.crt` (`self_signed` o `provided` con `--ca`, para el QR móvil) |
 | Gateway HTTPS | 443 | `https://<IP-o-hostname-del-backend>` |
 | Backend / health | 8000 | `http://<IP-del-backend>:8000/healthz` |
 | vmagent | 8429 | `http://<IP-de-vmagent>:8429/metrics` |
 | Nginx interno (Parses) | 8443 | Solo red de contenedores |
 
-Para el QR móvil, abrí el panel desde la IP de la LAN; el QR usa el origen actual de la URL.
+Para el QR móvil, abrí el panel desde la IP de la LAN. En deployments con CA privada
+(`self_signed` o `provided` con `--ca`) la consola genera un QR `anomalia://config` con la
+URL de la CA (`http://<host>/ca.crt`) y su SHA-256; la app descarga la CA por HTTP, verifica
+el hash y la importa. La CA es pública y la clave privada nunca se expone. En `provided`
+con un certificado de CA pública no se publica `/ca.crt`.
 
 ## 5. Actualizaciones y datos
 

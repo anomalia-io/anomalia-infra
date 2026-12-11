@@ -12,6 +12,7 @@ TLS_MODE="${ANOMALIA_TLS_MODE:-}"
 TLS_HOSTNAME="${ANOMALIA_TLS_HOSTNAME:-}"
 TLS_CERT="${ANOMALIA_TLS_CERT:-}"
 TLS_KEY="${ANOMALIA_TLS_KEY:-}"
+TLS_CA="${ANOMALIA_TLS_CA:-}"
 TLS_FORCE="${ANOMALIA_TLS_FORCE:-0}"
 TLS_ONLY=0
 EXTRA_VARS=()
@@ -51,6 +52,7 @@ Opciones:
   --hostname NAME        CN/SAN del certificado externo (default: IP detectada)
   --cert PATH            fullchain.pem provisto (implica --tls-mode provided)
   --key PATH             privkey.pem provisto (implica --tls-mode provided)
+  --ca PATH              CA pública provista para el QR móvil (requiere --cert/--key)
   --tls-force            Regenera certificados autofirmados (no borra provistos)
   --tls-only             Renueva certificados y recarga Nginx sin redeploy
   --reset-data           Borra volúmenes de PostgreSQL/Ollama (pide confirmación)
@@ -58,7 +60,8 @@ Opciones:
   -h, --help             Mostrar esta ayuda
 
 Si existen .secrets/certs/fullchain.pem y .secrets/certs/privkey.pem, se usan
-automáticamente como certificado provisto.
+automáticamente como certificado provisto. Si además existe
+.secrets/certs/ca.crt, se publica para el QR móvil.
 EOF
 }
 
@@ -91,6 +94,8 @@ parse_args() {
       --cert=*) TLS_CERT="${1#*=}"; shift;;
       --key) [[ $# -ge 2 ]] || die "Falta el valor de $1"; TLS_KEY="$2"; shift 2;;
       --key=*) TLS_KEY="${1#*=}"; shift;;
+      --ca) [[ $# -ge 2 ]] || die "Falta el valor de $1"; TLS_CA="$2"; shift 2;;
+      --ca=*) TLS_CA="${1#*=}"; shift;;
       --tls-force) TLS_FORCE=1; shift;;
       --tls-only) TLS_ONLY=1; shift;;
       --reset-data) RESET_DATA=1; shift;;
@@ -190,14 +195,17 @@ resolve_tls() {
       TLS_MODE="provided"
       TLS_CERT="${secrets_dir}/fullchain.pem"
       TLS_KEY="${secrets_dir}/privkey.pem"
+      if [[ -z "$TLS_CA" && -f "${secrets_dir}/ca.crt" ]]; then
+        TLS_CA="${secrets_dir}/ca.crt"
+      fi
       log "Certificado provisto detectado en .secrets/certs"
     fi
   fi
 
-  if [[ -n "$TLS_CERT" || -n "$TLS_KEY" ]]; then
+  if [[ -n "$TLS_CERT" || -n "$TLS_KEY" || -n "$TLS_CA" ]]; then
     [[ -n "$TLS_CERT" && -n "$TLS_KEY" ]] || die "Usá --cert y --key juntos"
     if [[ -n "$TLS_MODE" && "$TLS_MODE" != "provided" ]]; then
-      die "--cert/--key requieren --tls-mode provided"
+      die "--cert/--key/--ca requieren --tls-mode provided"
     fi
     TLS_MODE="provided"
   fi
@@ -214,6 +222,10 @@ resolve_tls() {
     [[ -f "$TLS_KEY" ]] || die "No existe la clave: $TLS_KEY"
     TLS_CERT="$(realpath "$TLS_CERT")"
     TLS_KEY="$(realpath "$TLS_KEY")"
+    if [[ -n "$TLS_CA" ]]; then
+      [[ -f "$TLS_CA" ]] || die "No existe la CA: $TLS_CA"
+      TLS_CA="$(realpath "$TLS_CA")"
+    fi
   fi
 
   EXTRA_VARS+=(-e "certs_mode=$TLS_MODE")
@@ -223,6 +235,9 @@ resolve_tls() {
   if [[ -n "$TLS_CERT" ]]; then
     EXTRA_VARS+=(-e "certs_external_cert=$TLS_CERT")
     EXTRA_VARS+=(-e "certs_external_key=$TLS_KEY")
+  fi
+  if [[ -n "$TLS_CA" ]]; then
+    EXTRA_VARS+=(-e "certs_external_ca=$TLS_CA")
   fi
   if [[ "$TLS_FORCE" == "1" || "$TLS_FORCE" == "true" ]]; then
     EXTRA_VARS+=(-e "certs_force=true")
